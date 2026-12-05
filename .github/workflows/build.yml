@@ -1,0 +1,51 @@
+# Build the FM-1 firmware package and run the host tests on every push.
+# The .fwsc package is uploaded as an artifact (Actions tab > run > Artifacts).
+name: build
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Python deps
+        run: pip install Pillow
+      - name: Cache JieLi toolchain
+        id: tc
+        uses: actions/cache@v4
+        with:
+          path: ~/.jieli
+          key: jieli-toolchain-v1
+      - name: JieLi toolchain
+        if: steps.tc.outputs.cache-hit != 'true'
+        run: sh tools/get_toolchain.sh
+      - name: JieLi AC79 SDK (three files are used)
+        run: |
+          git clone --depth 1 --branch AC79NN_SDK_V1.2.1_2023-12-13 \
+            https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK.git ~/fw-AC79_AIoT_SDK \
+          || git clone --depth 1 --branch AC79NN_SDK_V1.2.1_2023-12-13 \
+            https://github.com/Jieli-Tech/fw-AC79_AIoT_SDK.git ~/fw-AC79_AIoT_SDK
+      - name: Build
+        run: set -o pipefail; sh build.sh 2>&1 | tee build-log.txt
+      - name: Host tests
+        env:
+          SOAK_MIN: "2"
+        run: sh tests/run_tests.sh 2>&1 | tee test-log.txt
+      - name: Upload firmware
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sloop-fm1-${{ github.sha }}
+          path: |
+            build/felucca.fwsc
+            build/felucca.bin
+            build-log.txt
+            test-log.txt
+          if-no-files-found: warn

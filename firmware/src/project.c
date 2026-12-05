@@ -41,7 +41,8 @@
                                                 * so the format and its size do not change */
 _Static_assert(G_DRDLY == PROJ_NG && G_TXSRC == PROJ_NG + 5u,
                "the globals a project holds, then G_DRDLY (then 2.6's GLO > MIDI: settings of the FM-1)");
-_Static_assert(G_FXFADE == G_CLKOUT + 1u && G_COUNT == G_FXFADE + 1u, "G_FXFADE (2.7.2) is the last global, a setting of the FM-1");
+_Static_assert(G_FXFADE == G_CLKOUT + 1u && G_COUNT == G_FXFADE + 6u, "G_FXFADE (2.7.2) is the last global, a setting of the FM-1,\n"
+               "then the lofi fork's G_LOFI .. G_MFADE (not in a project)");
 #define PROJ_NC6 ((uint32_t)P_ITYPE)           /* format 6: the parameters kept in 16 bits, P_LEVEL .. P_VLEAD (as 5), */
 #define PROJ_NX6 ((uint32_t)(P_E0 - P_ITYPE))  /* the 2.6 ones in a byte (0..127), then P_E0 .. P_E7 */
 _Static_assert(PROJ_NC6 == PROJ_NP_V5 - 8u && PROJ_NX6 == 10u, "format 6: format 5's parameters, then ten bytes");
@@ -764,7 +765,8 @@ typedef struct {
     uint32_t lights;                               /* SLOOP 2.3: the backlight (panel.c lights_word); appended,
                                                     * so 2.2 still reads its part (st_load cuts at its size) */
 } persist_t;
-_Static_assert(sizeof(side_rec_t) == 80u && sizeof(side_rec_t) <= ST_SIDE_MAX, "the side record: theme, favourites");
+_Static_assert(sizeof(side_rec_t) == 112u && sizeof(side_rec_t) <= ST_SIDE_MAX,
+               "the side record: theme, favourites, then the lofi fork's song parts");
 static side_rec_t side_out;
 #define PERSIST_SIZE_V22 __builtin_offsetof(persist_t, lights)   /* the settings as 2.2 wrote them (no lights) */
 _Static_assert(sizeof(persist_t) == PERSIST_SIZE_V22 + 4u, "lights: the last word, no padding before it");
@@ -831,6 +833,7 @@ UI_SMALL static void persist_boot(void)                    /* before settings_in
                 side_rec_t r;
                 if (st_side_load(OBJ_SETTINGS, &r, sizeof r) == 0)
                     side_take(&r);
+                sp_written();                      /* (lofi fork: the song parts as read: nothing to write) */
             }
         } else if (n == (int)(8u + sizeof(panel_t)) && p.magic == 0x50455231u) {   /* "PER1": palette, panel */
             const uint32_t *w = (const uint32_t *)&p;
@@ -963,6 +966,7 @@ UI_SMALL static int settings_write(const persist_t *p)
         return -1;
     dsu_dirty = 0;
     fav_dirty = 0;
+    sp_written();                                  /* (lofi fork: the song parts went with the side record) */
     memcpy(midi_saved, mp, sizeof midi_saved);
     return 0;
 }
@@ -1012,7 +1016,7 @@ UI_SMALL static void settings_save(void)
     {
         uint8_t mp[MIDI_PART];
         midi_part_fill(mp);
-        if (!memcmp(&p, &persist_saved, sizeof p) && !memcmp(mp, midi_saved, sizeof mp) && !fav_dirty)
+        if (!memcmp(&p, &persist_saved, sizeof p) && !memcmp(mp, midi_saved, sizeof mp) && !fav_dirty && !sp_changed())
             return;                                /* unchanged: no erase cycle */
     }
     if (settings_write(&p) == 0)
@@ -1147,7 +1151,7 @@ UI_SMALL static void sections_write(void)                        /* the dirty se
 #endif
         sec_dirty = 0;
     (void)i;
-    if (song_dirty || fav_dirty) {                      /* (2.7: the favourites too) */
+    if (song_dirty || fav_dirty || sp_changed()) {      /* (2.7: the favourites too; the lofi fork's song parts) */
         song_dirty = 0;
         settings_save();
     }

@@ -1294,6 +1294,67 @@ static volatile uint8_t fill_arm;            /* GLO + key 10: the next bar is a 
 static uint8_t fill_bar_on;                  /* that bar, while it plays (the ISR) */
 static uint8_t fill_now;                     /* this block is a fill: fill_held || fill_bar_on, read once a block */
 static uint32_t fill_last_bar = 0xFFFFFFFFu; /* clk_beat / 4 of the last bar seen (events_block) */
+/* lofi fork, GLO > PARTS. Song parts: GLO + key 11..15 is INTRO VERSE CHORUS BRIDGE OUTRO, five snapshots of the
+ * mutes: the tracks' MUTE (bits 0..3), the drum sounds' live mutes (bits 8..23), bit 31: stored. A tap on an empty
+ * part (or on the part last recalled) stores the mutes as they are; on another, recalls them: at once, on the next
+ * beat or the next bar (PART Q). GLO + key 1..4 waits the same way with MUTE Q (sp_mpend: the tracks to toggle).
+ * The parts belong to the song, not to a section: they are kept in the settings' side record (ui.c) */
+static volatile uint16_t drum_mute;
+#define NSPART 5u
+static const char *const SP_NAME[NSPART] = {"INTRO", "VERSE", "CHORUS", "BRIDGE", "OUTRO"};
+static uint32_t sp_mem[NSPART];
+static volatile int8_t sp_cur = -1, sp_pend = -1;   /* the part last recalled or stored; one waiting for its time */
+static volatile uint8_t sp_mpend;                     /* tracks whose MUTE toggles at MUTE Q's time */
+static uint32_t sp_last_beat = 0xFFFFFFFFu;
+static uint8_t sp_dirty;                              /* sp_mem changed since the settings were written */
+static uint8_t sp_q_saved[3];                         /* G_MUTEQ G_PARTQ G_MFADE as last written */
+static int sp_changed(void)                           /* the parts or their settings to be written (project.c) */
+{
+    return sp_dirty || sp_q_saved[0] != (uint8_t)song.g[G_MUTEQ] || sp_q_saved[1] != (uint8_t)song.g[G_PARTQ] ||
+           sp_q_saved[2] != (uint8_t)song.g[G_MFADE];
+}
+static void sp_written(void)
+{
+    sp_dirty = 0;
+    sp_q_saved[0] = (uint8_t)song.g[G_MUTEQ], sp_q_saved[1] = (uint8_t)song.g[G_PARTQ], sp_q_saved[2] = (uint8_t)song.g[G_MFADE];
+}
+static uint32_t sp_now(void)                          /* the mutes as they are, as a part keeps them */
+{
+    uint32_t m = 1u << 31, i;
+    for (i = 0; i < NTRK && i < 8u; i++)
+        m |= (uint32_t)(trk[i].p[P_MUTE] != 0) << i;
+    return m | (uint32_t)drum_mute << 8;
+}
+static void sp_apply(uint32_t k)                      /* recall part k now */
+{
+    uint32_t m = sp_mem[k % NSPART], i;
+    for (i = 0; i < NTRK && i < 8u; i++)
+        trk[i].p[P_MUTE] = (int16_t)((m >> i) & 1u);
+    drum_mute = (uint16_t)(m >> 8);
+    sp_cur = (int8_t)(k % NSPART);
+}
+/* a block's start (events_block): what waits for this beat or bar takes effect (q: 0 now, 1 a beat, 2 a bar) */
+static void sp_block(void)
+{
+    uint32_t beat = clk_beat, nb = beat != sp_last_beat, i;
+    sp_last_beat = beat;
+    if (sp_pend >= 0) {
+        uint32_t q = (uint32_t)song.g[G_PARTQ];
+        if (!song.playing || !q || (nb && (q == 1u || !(beat & 3u)))) {
+            sp_apply((uint32_t)sp_pend);
+            sp_pend = -1;
+        }
+    }
+    if (sp_mpend) {
+        uint32_t q = (uint32_t)song.g[G_MUTEQ];
+        if (!song.playing || !q || (nb && (q == 1u || !(beat & 3u)))) {
+            for (i = 0; i < NTRK && i < 8u; i++)
+                if ((sp_mpend >> i) & 1u)
+                    trk[i].p[P_MUTE] = (int16_t)!trk[i].p[P_MUTE];
+            sp_mpend = 0;
+        }
+    }
+}
 static uint32_t step_plays(const track_t *t, uint32_t idx)   /* its condition holds now (3: as normal) */
 {
     uint32_t c = step_fill(t, idx);
@@ -1468,7 +1529,7 @@ static uint16_t er_lanes;                     /* drums: lanes held */
  * into muting (er_mute; back to erasing with a black key again; 2.7: it stays when EDIT is let go), and a white
  * key then mutes / unmutes its sound: the sequencer skips it (its ratchets too), the keys still play it. Performance
  * state: never saved, not undone; a project load or NEW clears it */
-static volatile uint16_t drum_mute;
+/* (drum_mute: declared above, with the song parts) */
 static volatile uint8_t er_mute;
 static uint32_t er_notes[4];                  /* synth: notes held (bit per MIDI note) */
 static volatile uint8_t er_flash;             /* something was erased (the UI flashes) */
@@ -3353,6 +3414,7 @@ static void events_block(uint32_t n)
         fill_arm = 0;
     }
     fill_now = (uint8_t)(fill_held || fill_bar_on);
+    sp_block();                                       /* lofi fork: song parts and mutes in time (GLO > PARTS) */
     {   /* GLO > SYSTEM > IN changed to or from CH n, or a channel of GLO > MIDI / DRUMS (2.6): what the other routing
          * started is released (its note-offs would go elsewhere now: stuck notes), the pedals and wheels too */
         static uint8_t route_was;

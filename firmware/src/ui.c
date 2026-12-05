@@ -893,7 +893,12 @@ typedef struct {
     uint32_t fmagic;
     uint16_t fav[FAV_N];
     uint32_t fcrc;
+    uint32_t smagic;                                /* lofi fork: the song parts (seq.c sp_mem) and GLO > PARTS, */
+    uint32_t sp[NSPART];                            /* with their own magic and CRC (an older record: none) */
+    uint8_t muteq, partq, mfade, rsv;
+    uint32_t scrc;
 } side_rec_t;
+#define SPARTS_MAGIC 0x31545053u                    /* "SPT1" */
 UI_SMALL static void side_fill(side_rec_t *r)                /* what the settings' side record holds now */
 {
     memset(r, 0, sizeof *r);
@@ -902,6 +907,10 @@ UI_SMALL static void side_fill(side_rec_t *r)                /* what the setting
     r->fmagic = FAVS_MAGIC;
     memcpy(r->fav, fav, sizeof fav);
     r->fcrc = st_crc32(&r->fmagic, 4u + sizeof r->fav);
+    r->smagic = SPARTS_MAGIC;
+    memcpy(r->sp, sp_mem, sizeof r->sp);
+    r->muteq = (uint8_t)song.g[G_MUTEQ], r->partq = (uint8_t)song.g[G_PARTQ], r->mfade = (uint8_t)song.g[G_MFADE];
+    r->scrc = st_crc32(&r->smagic, 4u + sizeof r->sp + 4u);
 }
 UI_SMALL static void side_take(side_rec_t *r)                /* a side record read back: what checks out (theme, favourites) */
 {
@@ -911,6 +920,12 @@ UI_SMALL static void side_take(side_rec_t *r)                /* a side record re
     }
     if (r->fmagic == FAVS_MAGIC && r->fcrc == st_crc32(&r->fmagic, 4u + sizeof r->fav))
         memcpy(fav, r->fav, sizeof fav);
+    if (r->smagic == SPARTS_MAGIC && r->scrc == st_crc32(&r->smagic, 4u + sizeof r->sp + 4u)) {
+        memcpy(sp_mem, r->sp, sizeof sp_mem);
+        song.g[G_MUTEQ] = (int16_t)clamp(r->muteq, 0, 2);
+        song.g[G_PARTQ] = (int16_t)clamp(r->partq, 0, 2);
+        song.g[G_MFADE] = (int16_t)clamp(r->mfade, 0, 4);
+    }
 }
 /* the PRESETS list: the favourites, then every factory sound by kind, then the user presets */
 UI_SMALL static uint32_t preset_pos(uint32_t *total)

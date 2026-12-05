@@ -431,7 +431,27 @@ UI_SMALL static void layer_key(uint32_t layer, uint32_t k, uint32_t down)
         if (k == 1u) {                                      /* (2.6) the black key F#3: MIDI LEARN on / off */
             ml_toggle();
         } else if (w >= 0 && w < 4) {
-            trk[w].p[P_MUTE] = (int16_t)!trk[w].p[P_MUTE];
+            if (song.playing && song.g[G_MUTEQ])         /* lofi fork: MUTE Q, on the next beat / bar (again: not) */
+                sp_mpend ^= (uint8_t)(1u << w);
+            else
+                trk[w].p[P_MUTE] = (int16_t)!trk[w].p[P_MUTE];
+        } else if (w >= 10 && w < 10 + (int)NSPART) {  /* lofi fork: the song parts INTRO .. OUTRO */
+            uint32_t k = (uint32_t)(w - 10);
+            if (!(sp_mem[k] >> 31) || sp_cur == (int8_t)k) {   /* empty, or the one playing: store the mutes */
+                sp_mem[k] = sp_now();
+                sp_cur = (int8_t)k, sp_pend = -1;
+                sp_dirty = 1;
+                ui_say(SP_NAME[k], " SAVED");
+            } else if (!song.playing || !song.g[G_PARTQ]) {
+                fm1_irq_off();
+                sp_apply(k);
+                sp_pend = -1;
+                fm1_irq_on();
+                ui_message(SP_NAME[k]);
+            } else {
+                sp_pend = sp_pend == (int8_t)k ? -1 : (int8_t)k;   /* (again: not) */
+                ui_say(SP_NAME[k], sp_pend < 0 ? ": OFF" : song.g[G_PARTQ] == 1 ? ": NEXT BEAT" : ": NEXT BAR");
+            }
         } else if (w >= 4 && w < 8) {
             song.solo ^= (uint8_t)(1u << (w - 4));
         } else if (w == 8) {
@@ -958,7 +978,7 @@ UI_SMALL static void layer_screen_draw(void)
     }
     case LY_MIX: {                                      /* mute 1..4, solo 1..4, fill / fill bar, tap */
         col = C_WHITE;
-        str_cpy(sub, "mute  solo  fill  tap", sizeof sub);
+        str_cpy(sub, "mute solo fill parts", sizeof sub);
         for (i = 0; i < 4u; i++) {
             int m = trk[i].p[P_MUTE] != 0, so = (song.solo >> i) & 1u;
             str_cpy(tl[i].lab, "mute 1", 8);
@@ -981,8 +1001,17 @@ UI_SMALL static void layer_screen_draw(void)
         fmt_int(tl[15].lab, song.g[G_BPM]);
         tl[15].bg = song.playing && clk_pos < BEAT_U / 4u ? C_WHITE : TE_G2;
         tl[15].fg = tl[15].bg == C_WHITE ? C_BLACK : C_WHITE;
-        str_cpy(tl[14].lab, "tap>", 8);
-        tl[14].bg = C_BLACK;
+        for (i = 0; i < NSPART; i++) {                  /* lofi fork: keys 11..15, the song parts */
+            static const char *const SPL[NSPART] = {"intro", "verse", "chrs", "brdg", "outro"};
+            int on = sp_cur == (int8_t)i, kept = (int)(sp_mem[i] >> 31);
+            str_cpy(tl[10 + i].lab, SPL[i], 8);
+            tl[10 + i].bg = on ? C_WHITE : kept ? TE_G2 : C_BLACK;
+            tl[10 + i].fg = on ? C_BLACK : kept ? C_WHITE : TE_G3;
+            tl[10 + i].top = sp_pend == (int8_t)i ? C_WHITE : 0;
+        }
+        for (i = 0; i < 4u; i++)                        /* .. a mute waiting for MUTE Q's time: framed */
+            if ((sp_mpend >> i) & 1u)
+                tl[i].top = C_WHITE;
         for (i = 0; i < 4u; i++) {
             uint32_t lv = trk_level(i);
             static const char *const L[4] = {"1", "2", "3", "4"};

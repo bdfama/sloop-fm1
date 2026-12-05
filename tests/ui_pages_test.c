@@ -922,10 +922,10 @@ int main(int argc, char **argv)
             open_family(FAM_SEQ); frame();            /* (round to STEP again: SEQ opens there, as before) */
             go_home(); frame();
             open_family(FAM_GLO); frame();
-            (void)page_pos(&n);                       /* GLO: its nine pages */
+            (void)page_pos(&n);                       /* GLO: its eleven pages (the lofi fork: PARTS, LO-FI) */
             go_home(); frame();
             ui.menu = (uint8_t)menu0, ui.menu_sel = (uint8_t)sel0, ui.force = 1; frame();
-            ok &= k1 == 1u && n1 == 2u && k2 == 2u && n2 == 2u && k3 == 3u && n3 == 3u && n == 9u;
+            ok &= k1 == 1u && n1 == 2u && k2 == 2u && n2 == 2u && k3 == 3u && n3 == 3u && n == 11u;
             if (!ok)
                 printf("ui:   counter: STEP %u/%u PATTERN %u/%u SONG %u/%u GLO /%u\n", k1, n1, k2, n2, k3, n3, n);
             check(ok, "page counter (2.7): as SELECT walks them: STEP 1/2, PATTERN 2/2 (SONG, its own screen, not counted)");
@@ -1914,6 +1914,41 @@ int main(int argc, char **argv)
         live(2, LY_MIX, 9, 1); ok &= fill_arm == 1u && (lv_out[1] & 32u) != 0u;
         live(2, LY_MIX, 9, 1); ok &= !fill_arm;
         check(ok, "LIVE: GLO keys: mute, solo, fill while held, fill next bar (as GLO + key)");
+        {   /* lofi fork: the song parts, GLO + key 11..15, and MUTE Q (GLO > PARTS), playing */
+            uint32_t n, beat_at = 0;
+            int ok2 = 1;
+            memset(sp_mem, 0, sizeof sp_mem);
+            sp_cur = -1, sp_pend = -1, sp_mpend = 0;
+            song.g[G_PARTQ] = 2, song.g[G_MUTEQ] = 0;
+            trk[0].p[P_MUTE] = 0, trk[1].p[P_MUTE] = 1, drum_mute = 0x0005;
+            live(2, LY_MIX, 10, 1); live(2, LY_MIX, 10, 0);   /* INTRO, empty: stores */
+            ok2 &= (sp_mem[0] >> 31) && (sp_mem[0] & 15u) == 2u && ((sp_mem[0] >> 8) & 0xFFFFu) == 5u && sp_cur == 0;
+            trk[1].p[P_MUTE] = 0, drum_mute = 0;
+            live(2, LY_MIX, 11, 1); live(2, LY_MIX, 11, 0);   /* VERSE: stores the open mix */
+            ok2 &= sp_cur == 1 && !(sp_mem[1] & 15u) && sp_dirty;
+            check(ok2, "PARTS: a tap on an empty part stores the mutes (tracks and drum sounds)");
+            live(2, LY_MIX, 10, 1); live(2, LY_MIX, 10, 0);   /* INTRO again: PART Q BAR, it waits */
+            ok2 = sp_pend == 0 && !trk[1].p[P_MUTE];
+            for (n = 0; n < 400u && sp_pend >= 0; n++) {
+                frame();
+                beat_at = clk_beat;
+            }
+            ok2 &= sp_pend < 0 && sp_cur == 0 && trk[1].p[P_MUTE] && drum_mute == 5u && !(beat_at & 3u);
+            check(ok2, "PARTS: a stored part recalled on the next bar (PART Q BAR): its mutes, the drum sounds too");
+            song.g[G_MUTEQ] = 1;
+            live(2, LY_MIX, 2, 1); live(2, LY_MIX, 2, 0);     /* track 3 with MUTE Q BEAT: waits */
+            ok2 = sp_mpend == 4u && !trk[2].p[P_MUTE];
+            for (n = 0; n < 200u && sp_mpend; n++)
+                frame();
+            ok2 &= !sp_mpend && trk[2].p[P_MUTE];
+            song.g[G_MUTEQ] = 0;
+            live(2, LY_MIX, 2, 1); live(2, LY_MIX, 2, 0);     /* MUTE Q NOW: at once, as before */
+            ok2 &= !trk[2].p[P_MUTE] && !sp_mpend;
+            check(ok2, "PARTS: MUTE Q BEAT: GLO + key waits for the beat; NOW: at once (as before)");
+            trk[1].p[P_MUTE] = 0, drum_mute = 0;
+            memset(sp_mem, 0, sizeof sp_mem);
+            sp_cur = -1, sp_pend = -1, sp_dirty = 0;
+        }
         live(2, LY_SONG, 1, 1); live(2, LY_SONG, 1, 0);
         ok = live_req == 1 && chain_n == 0u && lv_out[6] == 2u;
         live_req = -1;
