@@ -26,12 +26,25 @@ jobs:
       - name: JieLi toolchain
         if: steps.tc.outputs.cache-hit != 'true'
         run: sh tools/get_toolchain.sh
-      - name: JieLi AC79 SDK (three files are used)
+      - name: Cache the three AC79 SDK files
+        id: sdk
+        uses: actions/cache@v4
+        with:
+          path: ~/fw-AC79_AIoT_SDK
+          key: jieli-ac79-sdk-v1.2.1-files
+      - name: JieLi AC79 SDK (three files are used; gitee, retried)
+        if: steps.sdk.outputs.cache-hit != 'true'
         run: |
-          git clone --depth 1 --branch AC79NN_SDK_V1.2.1_2023-12-13 \
-            https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK.git ~/fw-AC79_AIoT_SDK \
-          || git clone --depth 1 --branch AC79NN_SDK_V1.2.1_2023-12-13 \
-            https://github.com/Jieli-Tech/fw-AC79_AIoT_SDK.git ~/fw-AC79_AIoT_SDK
+          for i in 1 2 3 4; do
+            rm -rf /tmp/sdk
+            git clone --depth 1 --branch AC79NN_SDK_V1.2.1_2023-12-13 \
+              https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK.git /tmp/sdk && break
+            sleep 20
+          done
+          for f in cpu/wl82/tools/uboot.boot cpu/wl82/tools/cfg_tool.bin cpu/wl82/tools/cfg/eq_cfg_hw.bin; do
+            mkdir -p ~/fw-AC79_AIoT_SDK/$(dirname $f)
+            cp /tmp/sdk/$f ~/fw-AC79_AIoT_SDK/$f
+          done
       - name: Build
         run: set -o pipefail; sh build.sh 2>&1 | tee build-log.txt
       - name: Host tests
