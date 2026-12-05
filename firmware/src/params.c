@@ -29,7 +29,8 @@ static const uint16_t ESYNC_UNITS[ESYNC_N] = {0, 4, 6, 8, 9, 12, 16, 18, 24, 32,
                                               96, 128, 144, 192, 256, 288, 384, 576, 768, 1152, 1536};
 static uint32_t esync_idx(int32_t v) { return (uint32_t)(v & 127) * ESYNC_N >> 7; }   /* (param_format's split) */
 /* the INSERT's types (fx.c IT_*; append-only: stored). Its three values A B C mean what the type says (ins_desc) */
-static const char *const N_ITYPE[] = {"OFF", "SOFT", "HARD", "FOLD", "FUZZ", "CRUSH", "PHASR", "FLANG", "CHOR"};
+static const char *const N_ITYPE[] = {"OFF", "SOFT", "HARD", "FOLD", "FUZZ", "CRUSH", "PHASR", "FLANG", "CHOR",
+                                      "TAPE", "OCTFZ", "GATE", "MUFF"};   /* (lofi fork: appended) */
 /* CRUSH: BITS 1..16 and RATE (the held sample's rate) over the range in 16 even parts (0-terminated) */
 static const char *const N_IBITS[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15",
                                       "16", 0};
@@ -60,6 +61,8 @@ static const char *const N_NOTE[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", 
 static const char *const N_DASH[] = {"--"};
 static const char *const N_SYNC[] = {"INT", "USB", "TRS"};   /* G_SYNC: the tempo and PLAY / STOP from (seq.c mclk) */
 static const char *const N_GO[] = {"--", "GO"};
+/* lofi fork, GLO > LO-FI: the scenes (params.c LOFI_SCENE, append-only) */
+static const char *const N_LOFI[] = {"--", "DUSTY", "VINYL", "TAPE", "RADIO", "RAINY", "CHILL", "CLEAN"};
 static const char *const N_SLCR[] = {"OFF", "GATE", "STUT"};             /* SL_OFF .. SL_STUT (slicer.c) */
 static const char *const N_SLDIV[] = {"1/8", "1/16", "1/32", "8T", "16T", "32T"};   /* SL_DEN */
 static const char *const N_CHORD[] = {"OFF", "TRIAD", "7TH", "9TH", "SUS4", "POWER"};   /* seq.c CHORD_DEG */
@@ -204,23 +207,27 @@ static const param_desc_t GP[G_COUNT] = {
     [G_RMCH] = PE("REMOTE", N_MCH, 0),           /* 2.7, GLO > MIDI 3: the buttons over MIDI (CC 102..115, seq.c remote_cc) */        /* 2.7, GLO > MIDI 3: MIDI notes -> drum sounds (seq.c midi_drum_lane) */            /* 2.7, GLO > MIDI 3: the punch-in FX's channel (seq.c midi_fx) */
     [G_BEND] = PD("BEND", F_SEMI, 1, 12, 2),      /* 2.6, GLO > MIDI 2: MIDI pitch bend's range (a setting of the FM-1) */
     [G_FXFADE] = PD("FADE", F_INT, 0, 15, 0),     /* 2.7.2: the punch-in FX fade (FX layer SELECT), 0 off .. 15 (punch.c) */
+    [G_LOFI] = PE("SCENE", N_LOFI, 0),            /* lofi fork: a turn applies the scene (lofi_apply); "--" none */
+    [G_LFAMT] = PD("AMT", F_PCT, 0, 127, 96),     /* .. how much of it (a turn applies the scene again) */
 };
 
 static const param_desc_t DRUM_KIT_DESC = PE("KIT", DRUM_KIT_NAMES, 0);
 /* the INSERT's A B C as its TYPE means them (TP's ranges and defaults): the drives DRIVE TONE LEVEL, CRUSH BITS RATE
  * LPF, the swept ones RATE DEPTH FDBK; OFF TP's own */
 #define PU(l, f, df, n, u) {l, f, 0, 127, df, n, u}
-static const param_desc_t INS_DESC[3][3] = {
+static const param_desc_t INS_DESC[4][3] = {
     {PU("DRIVE", F_PCT, 64, 0, 0), PU("TONE", F_CUTOFF, 96, 0, 0), PU("LEVEL", F_DB, 96, 0, 0)},
     {PU("BITS", F_INT, 64, N_IBITS, 0), PU("RATE", F_INT, 96, N_IRATE, "Hz"), PU("LPF", F_CUTOFF, 96, 0, 0)},
     {PU("RATE", F_LFOHZ, 64, 0, 0), PU("DEPTH", F_PCT, 96, 0, 0), PU("FDBK", F_PCT, 96, 0, 0)},
+    {PU("WOW", F_PCT, 48, 0, 0), PU("FLUT", F_PCT, 32, 0, 0), PU("AGE", F_PCT, 48, 0, 0)},   /* (lofi fork) TAPE */
 };
 #undef PU
 static const param_desc_t *ins_desc(int32_t type, uint32_t k)
 {
     if (type <= 0 || type >= (int32_t)NELEM(N_ITYPE))
         return &TP[P_IA + k];
-    return &INS_DESC[type < 5 ? 0 : type == 5 ? 1 : 2][k % 3u];   /* (SOFT .. FUZZ, CRUSH, the swept ones) */
+    return &INS_DESC[type < 5 || type > 9 ? 0 : type == 5 ? 1 : type == 9 ? 3 : 2][k % 3u];   /* (SOFT .. FUZZ and the
+                                                         * lofi fork's fuzzes, CRUSH, the swept ones, TAPE) */
 }
 static const param_desc_t ESYNC_DESC[3] = {   /* ATK DEC REL with ENV SYNC on: the range and defaults as ever */
     {"ATK", F_INT, 0, 127, 10, ESYNC_NAMES, 0},
@@ -426,6 +433,8 @@ static const page_t PAGES[] = {
     {"MIDI 3", FAM_GLO, SC_GLOBAL, GR_NONE, {G_FXCH, G_DRMAP, G_RMCH, G_CLKOUT}},   /* 2.7: the punch-in FX over MIDI */
     {"TEXTURE", FAM_GLO, SC_GLOBAL, GR_NONE, {G_TXSRC, G_TXLVL, G_TXTONE, G_TXMOVE}},   /* 2.6: the bed under the mix */
     {"TEXTURE 2", FAM_GLO, SC_GLOBAL, GR_NONE, {G_TXRATE, G_TXWHEN, G_TXDUCK, 0xFF}},
+    {"LO-FI", FAM_GLO, SC_GLOBAL, GR_NONE, {G_LOFI, G_LFAMT, G_DUST, G_TXLVL}},   /* lofi fork: a scene in one turn, then
+                                                                             * DUST and the bed's level to taste */
     {"PRESETS", FAM_SAVE, SC_GLOBAL, GR_BROWSE, {0xFF, 0xFF, 0xFF, 0xFF}},   /* browser: PRESETS knob / KNOB 1 */
     {"USER", FAM_SAVE, SC_GLOBAL, GR_USER, {0xFF, 0xFF, 0xFF, 0xFF}},       /* user presets: SLOT LOAD ERASE SAVE */
     {"SECTION", FAM_SAVE, SC_GLOBAL, GR_SLOTS, {G_SLOT, 0xFF, G_LOAD, G_SAVE}},   /* ("PROJECT" before 2.7) */   /* (KNOB 2: ERASE, 2.6: ui_input.c) */
@@ -478,4 +487,68 @@ static const param_desc_t *page_desc(const page_t *pg, uint32_t slot, int16_t **
     }
     *valp = &TSEL->p[id];
     return track_desc(TSEL, id);
+}
+
+/* ---- lofi fork, GLO > LO-FI: one turn sets a lo-fi scene: DUST, the TEXTURE bed (source, level, tone, movement), the
+ * reverb, and a TAPE / CRUSH / drive INSERT on the tracks whose INSERT is OFF (an INSERT already chosen is kept), the
+ * swing only while it is 0. AMT scales the amounts (96: as listed). CLEAN takes DUST and the bed out and turns the
+ * INSERTs this picker would set (TAPE on the synths, the drums' CRUSH / SOFT) back OFF. Called from the UI and the
+ * editor when G_LOFI or G_LFAMT changes; everything it sets is kept with the project as usual */
+typedef struct {
+    uint8_t dust, tx, txlvl;                    /* DUST; TEXTURE SRC (N_TXSRC), LEVEL */
+    int8_t txtone;                              /* TEXTURE TONE (-64 .. 63) */
+    uint8_t txmove, rsize, rdamp, swing;        /* TEXTURE MOVE; reverb SIZE, DAMP; swing (0: leave it) */
+    uint8_t syn, sa, sb, sc;                    /* the synths' INSERT (fx.c IT_*) and its A B C */
+    uint8_t drm, da, db, dc;                    /* the drum track's */
+} lofi_scene_t;
+static const lofi_scene_t LOFI_SCENE[] = {
+    /*        dust tx lvl tone move size damp swg  syn  A   B   C   drm  A   B   C */
+    [1] = {   70,  1, 40, -12, 30,  70, 90,  30,  9, 30, 20, 70,   5, 88, 70, 90},   /* DUSTY: an old sampler */
+    [2] = {   35,  1, 72,  -6, 40,  80, 70,  20,  9, 40, 24, 48,   1, 40, 90, 96},   /* VINYL: crackle up front */
+    [3] = {   20,  2, 56, -16, 50,  70, 80,  20,  9, 80, 50, 72,   1, 56, 80, 96},   /* TAPE: a worn cassette */
+    [4] = {   95,  5, 44,  28, 60,  50, 100, 0,   9, 20, 60, 100, 5, 72, 56, 70},   /* RADIO: thin, bitten */
+    [5] = {   25,  3, 60, -20, 50,  110, 60, 25,  9, 50, 20, 56,   1, 32, 80, 96},   /* RAINY: a big room, rain */
+    [6] = {   30,  6, 50, -10, 30,  95, 75,  35,  9, 36, 16, 40,   1, 24, 88, 96},   /* CHILL: room tone, soft */
+};
+static int32_t lofi_scale(int32_t v, int32_t amt) { return clamp(v * amt / 96, 0, 127); }
+static void lofi_apply(void)
+{
+    uint32_t sc = (uint32_t)clamp(song.g[G_LOFI], 0, (int32_t)NELEM(N_LOFI) - 1), i;
+    int32_t amt = clamp(song.g[G_LFAMT], 0, 127);
+    if (!sc)
+        return;
+    if (sc == NELEM(N_LOFI) - 1u) {                     /* CLEAN */
+        song.g[G_DUST] = 0;
+        song.g[G_TXSRC] = 0;
+        for (i = 0; i < NTRK; i++)
+            if (trk[i].p[P_ITYPE] == (is_drum(&trk[i]) ? 5 : 9) || (is_drum(&trk[i]) && trk[i].p[P_ITYPE] == 1))
+                trk[i].p[P_ITYPE] = 0;
+        return;
+    }
+    {
+        const lofi_scene_t *s = &LOFI_SCENE[sc];
+        song.g[G_DUST] = (int16_t)lofi_scale(s->dust, amt);
+        song.g[G_TXSRC] = s->tx;
+        song.g[G_TXLVL] = (int16_t)lofi_scale(s->txlvl, amt);
+        song.g[G_TXTONE] = s->txtone;
+        song.g[G_TXMOVE] = s->txmove;
+        song.g[G_TXWHEN] = 0;                           /* PLAY: the bed fades with the transport */
+        song.g[G_RSIZE] = s->rsize;
+        song.g[G_RDAMP] = s->rdamp;
+        if (!song.g[G_SWING] && s->swing)
+            song.g[G_SWING] = s->swing;
+        for (i = 0; i < NTRK; i++) {
+            track_t *t = &trk[i];
+            int d = is_drum(t);
+            uint32_t ty = d ? s->drm : s->syn;
+            int32_t mine = t->p[P_ITYPE] == (d ? 5 : 9) || (d && t->p[P_ITYPE] == 1);   /* (one this picker set) */
+            if (t->p[P_ITYPE] && !mine)
+                continue;                               /* an INSERT of the user's own: kept */
+            t->p[P_ITYPE] = (int16_t)ty;
+            t->p[P_IA] = (int16_t)(ty == 9 || ty == 1 ? lofi_scale(d ? s->da : s->sa, amt) : (d ? s->da : s->sa));
+            t->p[P_IB] = (int16_t)(ty == 9 ? lofi_scale(s->sb, amt) : (d ? s->db : s->sb));
+            t->p[P_IC] = (int16_t)(d ? s->dc : s->sc);
+            t->p[P_IMIX] = 127;
+        }
+    }
 }

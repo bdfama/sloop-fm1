@@ -559,6 +559,12 @@ UI_SMALL static void edit_param(uint32_t slot, int32_t steps)
     v = d->names == ESYNC_NAMES || d->names == N_IBITS || d->names == N_IRATE ? names_turn(d, *vp, steps)   /* (a name a detent) */
                                     : clamp(*vp + accel(EN_K1 + slot, steps, d->names ? 0 : d->max - d->min), d->min, d->max);
     *vp = (int16_t)v;
+    if (pg->scope == SC_GLOBAL && (id == G_LOFI || id == G_LFAMT)) {   /* lofi fork: GLO > LO-FI applies at once */
+        lofi_apply();
+        if (id == G_LOFI && v)
+            ui_message(N_LOFI[v]);
+        return;
+    }
     if (pg->scope != SC_GLOBAL && p_lockable(id))
         ui.lock_par = (uint8_t)id;                        /* the SEQ layer's lock parameter: the last one touched */
     if (pg->scope != SC_GLOBAL)

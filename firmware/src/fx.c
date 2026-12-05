@@ -439,13 +439,21 @@ static void tflt_run(djf_t *f, const tsvf_t *c, int32_t *b, uint32_t n, uint32_t
  *   FLANG CHOR           RATE, DEPTH, FDBK: a 256-sample line per track (5.8 ms); FLANG swept 0.25 .. 5 ms (a squared
  *                        triangle), feedback 0 .. 0.85; CHOR a sine around 3.2 ms (+-2.3 ms at DEPTH 127), feedback
  *                        0 .. 0.4. A DC blocker on the swept copy (a clipped loud input is lopsided).
+ *   TAPE  (lofi fork)    WOW (a slow pitch drift, ~0.55 Hz wandering: 0 .. +-2.2 ms), FLUT (flutter, ~6.5 Hz: 0 ..
+ *                        +-0.27 ms), AGE (tape saturation into the line and a high cut, open .. ~3 kHz): the 256-sample
+ *                        line read around 2.5 ms; its wet is the delayed copy alone (the pitch moves, no notches);
+ *   OCTFZ GATE MUFF      (lofi fork) more fuzzes, as SOFT .. FUZZ (DRIVE TONE LEVEL): OCTFZ an octave up (a rectifier
+ *                        into a clip), GATE a starved, biased fuzz that sputters and gates on the decays, MUFF two soft
+ *                        clips in a row (sustain, thick);
  * The swept ones are the pedals': their wet is (dry + swept) / 2, the notches need both, so MIX 100 % is the whole
  * effect and less a lighter one. MIX (P_IMIX) blends dry and wet linearly; MIX 0 or TYPE OFF: the track bit for bit
  * as before (nothing runs). MIX glides (2.9 ms, SL_SLOPE); a TYPE change fades the old one out, clears the state,
  * fades the new one in; so does a start from MIX 0 (no stale line or filter).
  * The drum track (SLOOP): its left, right, reverb send and delay send each through their own state, the same settings
  * (fx.c mix_block). State in RAM (.bss): 580 B a channel; noinline, its own loops */
-enum { IT_OFF, IT_SOFT, IT_HARD, IT_FOLD, IT_FUZZ, IT_CRUSH, IT_PHASER, IT_FLANGER, IT_CHORUS, IT_N };
+enum { IT_OFF, IT_SOFT, IT_HARD, IT_FOLD, IT_FUZZ, IT_CRUSH, IT_PHASER, IT_FLANGER, IT_CHORUS,
+       IT_TAPE, IT_OCTFZ, IT_GATEFZ, IT_MUFF, IT_N };   /* (lofi fork: TAPE and three fuzzes, appended) */
+#define IT_DRIVE(t) ((t) <= IT_CRUSH || (t) >= IT_OCTFZ)   /* the shaped ones: ins_drive */
 _Static_assert(IT_N == sizeof N_ITYPE / sizeof N_ITYPE[0], "the INSERT's types as params.c names them");
 #define IL_LEN 256u                     /* FLANG / CHOR: the line, samples (a power of 2: masked) */
 #define PH_ST 4u                        /* PHASR: all-pass stages (two notches, the classic pedal's) */
@@ -493,6 +501,20 @@ static inline int32_t ins_shape(uint32_t ty, int32_t v, uint32_t sh)
     }
     case IT_FUZZ:
         return v > 0 ? (v > 20000 ? 20000 : v) : softclip(v) >> 1;
+    case IT_OCTFZ: {                                    /* (lofi fork) rectified (an octave up), then soft-clipped */
+        int32_t r = v < 0 ? -v : v;                     /* (a clipped wave rectified is nearly DC: rectify first), */
+        r = (softclip(r >> 2) * 5) >> 2;                /* (a little of the plain one under it; the DC: the blocker) */
+        return (r > 28000 ? 28000 : r) + (softclip(v) >> 4);
+    }
+    case IT_GATEFZ: {                                   /* (lofi fork) starved: quiet parts gate, the rest biased */
+        int32_t r = v < 0 ? -v : v;                     /* and clipped lopsided */
+        if (r < 1800)
+            return 0;
+        v += 3000;
+        return v > 22000 ? 22000 : v < -9000 ? -9000 : v;
+    }
+    case IT_MUFF:                                       /* (lofi fork) two soft clips with gain between */
+        return (softclip(softclip(v) * 3) * 3) >> 2;
     case IT_CRUSH:                                      /* sh: 16 - BITS; to the nearest step */
         return sh ? ((v + (1 << (sh - 1u))) >> sh) << sh : v;
     default:
@@ -618,6 +640,50 @@ static __attribute__((noinline)) void ins_swept(ins_t *s, const int16_t *p, int3
     s->dc = dc;
 }
 
+
+/* TAPE (lofi fork): wow and flutter on the 256-sample line (fx.c ins_t line), AGE: a soft saturation into it and a
+ * high cut after. The wet is the delayed copy alone (a pitch that moves); WOW's rate wanders a little a block */
+#define TP_WOW_INC 53560u                       /* ~0.55 Hz a sample */
+#define TP_FLT_INC 633000u                      /* ~6.5 Hz */
+static __attribute__((noinline)) void ins_tape(ins_t *s, const int16_t *p, int32_t *b, uint32_t n, int32_t tw)
+{
+    uint32_t i, ph = s->ph, fph = (uint32_t)s->px[0], wp = s->wp;
+    int32_t wow = clamp(p[P_IA], 0, 127), flt = clamp(p[P_IB], 0, 127), age = clamp(p[P_IC], 0, 127);
+    int32_t w = s->w, dc = s->dc, lp1 = s->lp1, lp2 = s->lp2, rnd = s->px[1] ? s->px[1] : 0x2545F491;
+    int32_t g = 4096 + age * 96, mk = (4096 << 12) / (4096 + age * 80);   /* AGE: drive 1x .. 4x, its make-up (Q12):
+                                                         * a little louder low down, the peaks squashed */
+    uint32_t k = (uint32_t)ins_lpk(124 - age * 52 / 127);                 /* .. and the high cut */
+    int32_t drift = s->px[2];
+    uint32_t winc;
+    int16_t *line = s->line;
+    drift += (((int32_t)(noise32(&rnd) >> 22) - 512) - drift) >> 3;         /* the rate's slow random walk: +-20 % */
+    winc = TP_WOW_INC + (uint32_t)(drift * 21);
+    for (i = 0; i < n; i++, ph += winc, fph += TP_FLT_INC) {
+        int32_t x = b[i], r0, r1, v, fr;
+        uint32_t d = (112u << 16) + (uint32_t)((osc_sine(ph) * wow * 3) >> 1) + (uint32_t)(osc_sine(fph) * flt / 5);
+        w += clamp(tw - w, -SL_SLOPE, SL_SLOPE);  /* (d: 112 +- 95 +- 13 samples, Q16; osc_sine +-32767) */
+        r0 = (int32_t)(wp - (d >> 16)) & (int32_t)(IL_LEN - 1u);
+        r1 = (r0 - 1) & (int32_t)(IL_LEN - 1u);
+        fr = (int32_t)((d >> 1) & 0x7FFFu);
+        v = line[r0] + (((line[r1] - line[r0]) * fr) >> 15);
+        line[wp] = (int16_t)softclip((clamp(x >> 2, -65536, 65535) * g) >> 12);
+        wp = (wp + 1u) & (IL_LEN - 1u);
+        v = ((v * mk) >> 12) << 4;                /* (x16 for the low-passes' rounding, as CRUSH) */
+        fr = mulq16(v - lp1, k);                  /* the high cut: two one-pole low-passes */
+        v = fr + lp1;
+        lp1 = v + fr;
+        fr = mulq16(v - lp2, k);
+        v = fr + lp2;
+        lp2 = v + fr;
+        v = ((v + 8) >> 4) << 2;                  /* (the line at a quarter) */
+        dc += ((v << 8) - dc) >> 9;
+        b[i] = ins_mix(x, v - (dc >> 8), w);
+    }
+    s->ph = ph, s->px[0] = (int32_t)fph, s->px[1] = rnd, s->px[2] = drift;
+    s->wp = (uint16_t)wp;
+    s->w = w, s->dc = dc, s->lp1 = lp1, s->lp2 = lp2;
+}
+
 /* the INSERT of the settings p on one channel b through state s: 1 while it runs (or fades out); 0: dry, bit for bit */
 static __attribute__((noinline)) int ins_run(ins_t *s, const int16_t *p, int32_t *b, uint32_t n)
 {
@@ -631,7 +697,9 @@ static __attribute__((noinline)) int ins_run(ins_t *s, const int16_t *p, int32_t
         memset(s, 0, sizeof *s);                        /* starting: no stale line or filter */
         s->type = (uint8_t)ty;
     }
-    if (s->type >= IT_PHASER)
+    if (s->type == IT_TAPE)
+        ins_tape(s, p, b, n, tw);
+    else if (!IT_DRIVE(s->type))
         ins_swept(s, p, b, n, tw);
     else
         ins_drive(s, p, b, n, tw);

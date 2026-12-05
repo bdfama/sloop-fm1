@@ -105,6 +105,8 @@ enum {                          /* global parameters */
                                  * while SYNC is INT (seq.c clkout_block; a setting of the FM-1, kept in DR MAP's byte) */
     G_FXFADE,                   /* SLOOP 2.7.2, the FX layer (FX held), SELECT: how fast a punch-in FX fades in and out, 0 (instant, as
                                  * before) .. 15 (punch.c; a setting of the FM-1, kept in BEND's byte) */
+    G_LOFI, G_LFAMT,            /* lofi fork, GLO > LO-FI: a scene picker (params.c lofi_apply) and how much of it. Not
+                                 * kept: a turn sets DUST, TEXTURE, the reverb and the INSERTs, and those are kept */
     G_COUNT
 };
 
