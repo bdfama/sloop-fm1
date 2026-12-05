@@ -62,6 +62,8 @@ static const char *const N_DASH[] = {"--"};
 static const char *const N_SYNC[] = {"INT", "USB", "TRS"};   /* G_SYNC: the tempo and PLAY / STOP from (seq.c mclk) */
 static const char *const N_GO[] = {"--", "GO"};
 /* lofi fork, GLO > LO-FI: the scenes (params.c LOFI_SCENE, append-only) */
+static const char *const N_MUTEQ[] = {"NOW", "BEAT", "BAR"};   /* lofi fork, GLO > PARTS: G_MUTEQ, G_PARTQ */
+static const char *const N_MFADE[] = {"FAST", "BEAT", "BAR", "2 BAR", "4 BAR"};   /* .. G_MFADE (fx.c MFADE_BEATS) */
 static const char *const N_LOFI[] = {"--", "DUSTY", "VINYL", "TAPE", "RADIO", "RAINY", "CHILL", "CLEAN"};
 static const char *const N_SLCR[] = {"OFF", "GATE", "STUT"};             /* SL_OFF .. SL_STUT (slicer.c) */
 static const char *const N_SLDIV[] = {"1/8", "1/16", "1/32", "8T", "16T", "32T"};   /* SL_DEN */
@@ -209,6 +211,9 @@ static const param_desc_t GP[G_COUNT] = {
     [G_FXFADE] = PD("FADE", F_INT, 0, 15, 0),     /* 2.7.2: the punch-in FX fade (FX layer SELECT), 0 off .. 15 (punch.c) */
     [G_LOFI] = PE("SCENE", N_LOFI, 0),            /* lofi fork: a turn applies the scene (lofi_apply); "--" none */
     [G_LFAMT] = PD("AMT", F_PCT, 0, 127, 96),     /* .. how much of it (a turn applies the scene again) */
+    [G_MUTEQ] = PE("MUTE Q", N_MUTEQ, 0),         /* lofi fork, GLO > PARTS: GLO + key 1..4 at once (as before), on the */
+    [G_PARTQ] = PE("PART Q", N_MUTEQ, 2),         /* next beat or bar; a song part (GLO + key 11..15): at the bar */
+    [G_MFADE] = PE("FADE", N_MFADE, 0),           /* a mute's fade: FAST (~6 ms, as before) .. 4 bars */
 };
 
 static const param_desc_t DRUM_KIT_DESC = PE("KIT", DRUM_KIT_NAMES, 0);
@@ -433,6 +438,8 @@ static const page_t PAGES[] = {
     {"MIDI 3", FAM_GLO, SC_GLOBAL, GR_NONE, {G_FXCH, G_DRMAP, G_RMCH, G_CLKOUT}},   /* 2.7: the punch-in FX over MIDI */
     {"TEXTURE", FAM_GLO, SC_GLOBAL, GR_NONE, {G_TXSRC, G_TXLVL, G_TXTONE, G_TXMOVE}},   /* 2.6: the bed under the mix */
     {"TEXTURE 2", FAM_GLO, SC_GLOBAL, GR_NONE, {G_TXRATE, G_TXWHEN, G_TXDUCK, 0xFF}},
+    {"PARTS", FAM_GLO, SC_GLOBAL, GR_NONE, {G_MUTEQ, G_PARTQ, G_MFADE, 0xFF}},   /* lofi fork: song parts, mutes in
+                                                                             * time, long fades (GLO + key 11..15) */
     {"LO-FI", FAM_GLO, SC_GLOBAL, GR_NONE, {G_LOFI, G_LFAMT, G_DUST, G_TXLVL}},   /* lofi fork: a scene in one turn, then
                                                                              * DUST and the bed's level to taste */
     {"PRESETS", FAM_SAVE, SC_GLOBAL, GR_BROWSE, {0xFF, 0xFF, 0xFF, 0xFF}},   /* browser: PRESETS knob / KNOB 1 */

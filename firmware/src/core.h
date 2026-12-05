@@ -107,6 +107,9 @@ enum {                          /* global parameters */
                                  * before) .. 15 (punch.c; a setting of the FM-1, kept in BEND's byte) */
     G_LOFI, G_LFAMT,            /* lofi fork, GLO > LO-FI: a scene picker (params.c lofi_apply) and how much of it. Not
                                  * kept: a turn sets DUST, TEXTURE, the reverb and the INSERTs, and those are kept */
+    G_MUTEQ, G_PARTQ, G_MFADE,  /* lofi fork, GLO > PARTS: when GLO + key 1..4 mutes take effect (NOW / BEAT / BAR), when a
+                                 * song part (GLO + key 11..15, seq.c sp_*) does, how long a mute fades (fx.c gain_next).
+                                 * Settings of the FM-1, kept in the settings' side record (ui.c side_rec_t) */
     G_COUNT
 };
 

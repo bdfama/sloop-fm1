@@ -321,11 +321,27 @@ static int32_t drum_buf[4][CTL] __attribute__((section(".lowram")));   /* the dr
 
 /* ---- mute / solo: a track that goes silent fades out over ~6 ms (and back in) */
 #define MUTE_STEP 4096                                  /* Q15 per block: 8 blocks */
+/* lofi fork, GLO > PARTS > FADE: a mute's fade over 1, 4, 8 or 16 beats of the tempo (FAST: MUTE_STEP, as before),
+ * the gain squared on the way (a long linear fade sounds abrupt at its end) */
+static const uint8_t MFADE_BEATS[5] = {0, 1, 4, 8, 16};
+static int32_t mute_step(void)
+{
+    uint32_t f = (uint32_t)clamp(song.g[G_MFADE], 0, 4), blocks;
+    if (!f)
+        return MUTE_STEP;
+    blocks = (uint32_t)FS * 60u * MFADE_BEATS[f] / (uint32_t)clamp(song.g[G_BPM], 20, 300) / CTL;
+    return blocks > 32767u ? 1 : (32767 + (int32_t)(blocks / 2u)) / (int32_t)(blocks ? blocks : 1u);   /* (rounded) */
+}
+static int32_t mute_gain(int32_t att)                   /* the gain of an attenuation (squared on a long fade) */
+{
+    int32_t g = 32767 - att;
+    return song.g[G_MFADE] && att ? (g * g) >> 15 : g;   /* (att 0: exactly full) */
+}
 static int32_t gain_next(track_t *t)                    /* the track's mute gain at the end of this block */
 {
-    int32_t to = trk_silent(t) ? 32767 : 0, a = t->att;
-    t->att = a < to ? (to - a > MUTE_STEP ? a + MUTE_STEP : to) : (a - to > MUTE_STEP ? a - MUTE_STEP : to);
-    return 32767 - t->att;
+    int32_t to = trk_silent(t) ? 32767 : 0, a = t->att, st = mute_step();
+    t->att = a < to ? (to - a > st ? a + st : to) : (a - to > st ? a - st : to);
+    return mute_gain(t->att);
 }
 
 /* ---- DUCK: every kick (the drum track's KICK / KICK 2) dips the synth parts, which come back over an
@@ -738,7 +754,7 @@ static void mix_part(track_t *t, uint32_t n, mixacc_t *mx, int32_t *b)   /* into
 static void mix_part_run(track_t *t, uint32_t n, mixacc_t *mx, int32_t *b)
 {
     uint32_t i;
-    int32_t g0 = 32767 - t->att, g1 = gain_next(t);
+    int32_t g0 = mute_gain(t->att), g1 = gain_next(t);
     if (track_render(t, b, n))
         t->tail = t->p[P_ITYPE] ? 64 : 16, t->ins_xt = 0;              /* blocks of DIST / INSERT state to run out after the last
                                                          * voice (the INSERT's: 46 ms, a flanger's feedback) */
@@ -910,7 +926,7 @@ static void mix_drums(uint32_t n, mixacc_t *mx)
     tsvf_t fc;
     djf_t *f = &tflt[TRK_DRUM];
     int flt;
-    drums.a0 = TDRUM->att;                              /* the drum track's mute / solo fade */
+    drums.a0 = 32767 - mute_gain(TDRUM->att);          /* the drum track's mute / solo fade */
     drums.a1 = 32767 - gain_next(TDRUM);
     flt = n <= CTL && djf_block(f, TDRUM->p[P_TFLT], &fc, tflt_reso());   /* the drum track's FILTER */
     if (flt || (n <= CTL && (TDRUM->p[P_ITYPE] | TDRUM->ins_run))) {   /* .. or its INSERT: left, right, the sends */

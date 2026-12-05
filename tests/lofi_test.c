@@ -5,6 +5,7 @@
  *   fuzzes   OCTFZ, GATE, MUFF: bounded, heard; OCTFZ puts energy an octave up; GATE silences a quiet signal
  *   scenes   GLO > LO-FI: each scene sets DUST, the TEXTURE bed and an INSERT on the tracks whose INSERT was OFF, keeps
  *            an INSERT the user chose, AMT scales; CLEAN takes them out again; a bar of each scene playing is bounded
+ *   fade     GLO > PARTS > FADE: a mute fades over a bar of the tempo (FAST: ~8 blocks, as before)
  * Exit status: the number of failed checks. */
 #include <stdint.h>
 #define main hostsim_main
@@ -142,8 +143,32 @@ static void t_scenes(void)
           "CLEAN: DUST, the bed and the scene's INSERTs out; the user's own kept");
 }
 
+static void t_fade(void)
+{
+    uint32_t n;
+    host_tracks_init();
+    song.g[G_BPM] = 120;
+    song.g[G_MFADE] = 0;
+    trk[0].att = 0, trk[0].p[P_MUTE] = 1;
+    for (n = 0; n < 100u && trk[0].att < 32767; n++)
+        gain_next(&trk[0]);
+    check(n == 8u, "FADE FAST: a mute in 8 blocks (~6 ms), as before");
+    song.g[G_MFADE] = 2;                                /* BAR: 4 beats at 120 BPM, 2 s, 2756 blocks */
+    trk[0].att = 0;
+    for (n = 0; n < 10000u && trk[0].att < 32767; n++)
+        gain_next(&trk[0]);
+    printf("  FADE BAR at 120 BPM: %u blocks (%.2f s)\n", n, n * (double)CTL / FS);
+    check(n > 2600u && n < 2900u, "FADE BAR: a mute over a bar of the tempo");
+    trk[0].p[P_MUTE] = 0;
+    for (n = 0; n < 10000u && trk[0].att > 0; n++)
+        gain_next(&trk[0]);
+    check(n > 2600u && n < 2900u && mute_gain(trk[0].att) == 32767, "FADE BAR: and back in over a bar");
+    song.g[G_MFADE] = 0;
+}
+
 int main(void)
 {
+    t_fade();
     t_tape();
     t_fuzz();
     t_scenes();
