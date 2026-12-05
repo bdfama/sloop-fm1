@@ -25,7 +25,7 @@ jobs:
           key: jieli-toolchain-v1
       - name: JieLi toolchain
         if: steps.tc.outputs.cache-hit != 'true'
-        run: tools/get_toolchain.sh
+        run: sh tools/get_toolchain.sh
       - name: JieLi AC79 SDK (three files are used)
         run: |
           git clone --depth 1 --branch AC79NN_SDK_V1.2.1_2023-12-13 \
@@ -33,7 +33,7 @@ jobs:
           || git clone --depth 1 --branch AC79NN_SDK_V1.2.1_2023-12-13 \
             https://github.com/Jieli-Tech/fw-AC79_AIoT_SDK.git ~/fw-AC79_AIoT_SDK
       - name: Build
-        run: ./build.sh 2>&1 | tee build-log.txt
+        run: set -o pipefail; sh build.sh 2>&1 | tee build-log.txt
       - name: Host tests
         env:
           SOAK_MIN: "2"
